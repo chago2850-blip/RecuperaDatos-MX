@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QPlainTextEdit, QProgressBar, QTabWidget, QVBoxLayout, QWidget)
 
 from ..core.device import human
+from .motion import AnimatedProgress
 from .common import Worker, btn, confirm_destructive, error, heading, info
 from .pages import page_layout, set_row, table
 
@@ -78,7 +79,7 @@ class MobilePage(QWidget):
         tabs.addTab(self._android(), "Android")
         tabs.addTab(self._sqlite(), "Mensajes borrados (SQLite)")
         lay.addWidget(tabs, 1)
-        self.bar = QProgressBar()
+        self.bar = AnimatedProgress()
         self.bar.setRange(0, 1000)
         lay.addWidget(self.bar)
         self.log = QPlainTextEdit()
@@ -357,7 +358,7 @@ class BootMediaPage(QWidget):
         self.verify.setToolTip("Leer de nuevo la memoria y comparar con el ISO")
         f.addRow(self.verify)
         lay.addLayout(f)
-        self.bar = QProgressBar()
+        self.bar = AnimatedProgress()
         self.bar.setRange(0, 1000)
         lay.addWidget(self.bar)
         self.stat = QLabel("")

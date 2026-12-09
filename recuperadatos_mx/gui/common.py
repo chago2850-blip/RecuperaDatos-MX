@@ -31,7 +31,8 @@ def btn(text: str, tip: str, icon_name: Optional[str] = None, slot: Optional[Cal
     b.setToolTip(f"<b>{text}</b><br>{tip}" if text else tip)
     b.setCursor(Qt.PointingHandCursor)
     if icon_name:
-        ic_color = "#04121F" if kind == "Primary" else (colors() or {}).get("icon", "#CFE3F5")
+        c = colors() or {}
+        ic_color = c.get("on_accent", "#FFFFFF") if kind in ("Primary", "Dark", "Danger") else c.get("icon", "#5A2333")
         b.setIcon(icon(icon_name, ic_color))
     if kind:
         b.setObjectName(kind)
@@ -55,7 +56,7 @@ def card(*widgets, title: str = "", layout: str = "v") -> QFrame:
     f = QFrame()
     f.setObjectName("Card")
     lay = QVBoxLayout(f) if layout == "v" else QHBoxLayout(f)
-    lay.setContentsMargins(16, 14, 16, 14)
+    lay.setContentsMargins(20, 16, 20, 16)
     lay.setSpacing(10)
     if title:
         t = QLabel(title)
@@ -105,6 +106,8 @@ class Worker(QThread):
         super().__init__(parent)
         self.fn = fn
         self._cancel = threading.Event()
+        from .motion import TaskHub  # importación diferida (evita ciclo)
+        TaskHub.get().attach(self)
 
     def cancel(self) -> None:
         self._cancel.set()

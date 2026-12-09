@@ -9,7 +9,7 @@ from typing import List, Optional
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
-                               QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
+                               QFrame, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                                QListWidget, QMessageBox, QPlainTextEdit, QProgressBar, QScrollArea, QSpinBox,
                                QSplitter, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
@@ -18,6 +18,7 @@ from .. import __app_name__, __author__, __email__, __version__
 from ..core import carving, imaging, partitions as P, raid, repair, smart, templates, vault
 from ..core.device import BlockSource, SliceSource, human, is_admin, list_devices
 from ..core.scanner import ScanOptions
+from .motion import AnimatedProgress
 from .common import (SourcePicker, Worker, btn, card, colors, confirm_destructive, error, heading, info,
                      open_source, restart_as_admin, tbtn)
 from .hexview import HexView
@@ -41,9 +42,14 @@ def ask_passwords(parent, src, opts) -> None:
         opts.bek_files = d.bek
 
 
+def saludo() -> str:
+    h = time.localtime().tm_hour
+    return "Buenos días" if 5 <= h < 12 else ("Buenas tardes" if 12 <= h < 19 else "Buenas noches")
+
+
 def page_layout(w: QWidget) -> QVBoxLayout:
     lay = QVBoxLayout(w)
-    lay.setContentsMargins(26, 22, 26, 22)
+    lay.setContentsMargins(14, 10, 8, 6)
     lay.setSpacing(14)
     return lay
 
@@ -80,15 +86,52 @@ class HomePage(QWidget):
         super().__init__()
         self.main = main
         lay = page_layout(self)
-        head = QHBoxLayout()
+        # banner de bienvenida en color vino
+        hero = QFrame()
+        hero.setObjectName("Hero")
+        hero.setMinimumHeight(150)
+        hl = QHBoxLayout(hero)
+        hl.setContentsMargins(26, 16, 26, 16)
+        hc = QVBoxLayout()
+        hc.setSpacing(6)
+        chips = QHBoxLayout()
+        self.chip = QLabel("●  Buscando unidades…")
+        self.chip.setObjectName("Chip")
+        chips.addWidget(self.chip)
+        ro = QLabel("🔒  Solo lectura")
+        ro.setObjectName("Chip")
+        ro.setToolTip("Todos los análisis son de solo lectura: nada se escribe en el origen")
+        chips.addWidget(ro)
+        chips.addStretch(1)
+        hc.addLayout(chips)
+        t = QLabel(f"{saludo()} — ¿dónde estaban sus <i>archivos</i>?")
+        t.setObjectName("HeroTitle")
+        t.setTextFormat(Qt.RichText)
+        hc.addWidget(t)
+        sub = QLabel("Elija un disco, partición, memoria USB/SD o imagen y el tipo de escaneo. "
+                     "Todos los análisis son de solo lectura: nada se escribe en el origen.")
+        sub.setObjectName("HeroSub")
+        sub.setWordWrap(True)
+        hc.addWidget(sub)
+        hc.addStretch(1)
+        hb = QHBoxLayout()
+        hb.setSpacing(8)
+        hb.addWidget(btn("Escaneo rápido  ↗", "Escanea la unidad seleccionada leyendo su tabla de archivos",
+                         None, lambda: self.scan(False), "Light"))
+        hb.addWidget(btn("＋  Abrir imagen", "Agregar una imagen de disco a la lista de unidades", None,
+                         lambda: self.add_image()))
+        hb.addStretch(1)
+        hc.addLayout(hb)
+        hl.addLayout(hc, 1)
         logo = QLabel()
-        logo.setPixmap(QPixmap(os.path.join(ASSETS, "logo.png")).scaled(64, 64, Qt.KeepAspectRatio,
+        logo.setPixmap(QPixmap(os.path.join(ASSETS, "logo.png")).scaled(96, 96, Qt.KeepAspectRatio,
                                                                         Qt.SmoothTransformation))
-        head.addWidget(logo)
-        head.addWidget(heading("¿Dónde estaban sus archivos?",
-                               "Elija un disco, partición, memoria USB/SD o imagen y el tipo de escaneo. "
-                               "Todos los análisis son de solo lectura: nada se escribe en el origen."), 1)
-        lay.addLayout(head)
+        logo.setFixedSize(128, 128)
+        logo.setAlignment(Qt.AlignCenter)
+        logo.setStyleSheet("background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22);"
+                           "border-radius: 64px;")
+        hl.addWidget(logo, 0, Qt.AlignVCenter)
+        lay.addWidget(hero)
         if not is_admin():
             row = QHBoxLayout()
             ban = QLabel("🔒  Sin privilegios de administrador solo podrá analizar imágenes de disco. Para leer "
@@ -161,6 +204,8 @@ class HomePage(QWidget):
             self.tree.addTopLevelItem(it)
         if self.tree.topLevelItemCount():
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        n = self.tree.topLevelItemCount()
+        self.chip.setText(f"●  {n} unidad{'es' if n != 1 else ''} detectada{'s' if n != 1 else ''}")
 
     def add_image(self, path: Optional[str] = None) -> None:
         if not path:
@@ -284,7 +329,7 @@ class PartitionsPage(QWidget):
                           "(más lenta, más exhaustiva)", "deep", lambda: self.search(None, False)))
         row.addStretch(1)
         lay.addLayout(row)
-        self.bar = QProgressBar()
+        self.bar = AnimatedProgress()
         self.bar.setRange(0, 1000)
         lay.addWidget(self.bar)
         self.table = table(["#", "Esquema", "Inicio (LBA)", "Tamaño", "Sistema", "Tipo", "Etiqueta", "Detección"])
@@ -479,7 +524,7 @@ class RaidPage(QWidget):
             form.addWidget(w)
         form.addStretch(1)
         lay.addLayout(form)
-        self.bar = QProgressBar()
+        self.bar = AnimatedProgress()
         self.bar.setRange(0, 1000)
         lay.addWidget(self.bar)
         self.result = QLabel("")
@@ -675,7 +720,7 @@ class ImagingPage(QWidget):
             opts.addWidget(w)
         opts.addStretch(1)
         lay.addLayout(opts)
-        self.bar = QProgressBar()
+        self.bar = AnimatedProgress()
         self.bar.setRange(0, 1000)
         lay.addWidget(self.bar)
         self.stat = QLabel("")

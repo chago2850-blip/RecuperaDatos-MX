@@ -31,4 +31,4 @@ version = { attr = "recuperadatos_mx.__version__" }
 include = ["recuperadatos_mx*"]
 
 [tool.setuptools.package-data]
-recuperadatos_mx = ["assets/*"]
+recuperadatos_mx = ["assets/*", "assets/fonts/*"]
