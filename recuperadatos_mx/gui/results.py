@@ -10,7 +10,7 @@ from typing import List, Optional
 from PySide6.QtCore import (QAbstractTableModel, QByteArray, QBuffer, QIODevice, QModelIndex,
                             QSortFilterProxyModel, Qt, QTimer, QUrl)
 from PySide6.QtGui import QColor, QDesktopServices, QImage, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
                                QScrollArea, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QTableView,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -19,6 +19,8 @@ from ..core import session
 from ..core.device import BlockSource, human
 from ..core.model import CATEGORIES, FileEntry, iter_content, read_head
 from ..core.recover import recover, same_device
+from .icons import icon
+from .motion import AnimatedProgress, RingProgress
 from .common import Worker, btn, colors, error, fmt_time, info
 
 COLS = ["Nombre", "Carpeta", "Tamaño", "Modificado", "Tipo", "Estado", "Probabilidad", "Origen"]
@@ -258,31 +260,58 @@ class ResultsPage(QWidget):
         self.worker: Optional[Worker] = None
         self.folder_items = {}
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(22, 18, 22, 18)
-        # encabezado y progreso
+        lay.setContentsMargins(14, 10, 8, 6)
+        # encabezado y panel de avance (anillo animado + barra + métricas en vivo)
         top = QHBoxLayout()
         self.title = QLabel("Resultados")
         self.title.setObjectName("H1")
         top.addWidget(self.title, 1)
         self.stats = QLabel("")
         self.stats.setObjectName("Muted")
-        top.addWidget(self.stats)
+        top.addWidget(self.stats, 0, Qt.AlignBottom)
         lay.addLayout(top)
-        prow = QHBoxLayout()
+        hero = QFrame()
+        hero.setObjectName("Hero")
+        hl = QHBoxLayout(hero)
+        hl.setContentsMargins(18, 14, 22, 14)
+        hl.setSpacing(20)
+        self.ring = RingProgress(132, on_dark=True)
+        self.ring.setToolTip("Avance total del escaneo")
+        hl.addWidget(self.ring)
+        hc = QVBoxLayout()
+        hc.setSpacing(8)
+        chip_row = QHBoxLayout()
+        self.chip = QLabel("●  En espera")
+        self.chip.setObjectName("Chip")
+        chip_row.addWidget(self.chip)
+        chip_row.addStretch(1)
+        hc.addLayout(chip_row)
         self.stage = QLabel("Sin escaneo activo")
-        self.stage.setObjectName("Muted")
-        self.bar = QProgressBar()
+        self.stage.setObjectName("HeroStage")
+        self.stage.setWordWrap(True)
+        hc.addWidget(self.stage)
+        self.bar = AnimatedProgress(on_dark=True)
         self.bar.setRange(0, 1000)
-        self.eta = QLabel("")
-        self.eta.setObjectName("Muted")
+        self.bar.setToolTip("Avance de la etapa actual del escaneo")
+        hc.addWidget(self.bar)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(10)
+        self.t_found = self._tile(tiles, "Archivos encontrados", "0")
+        self.t_lost = self._tile(tiles, "Perdidos recuperables", "0")
+        self.t_elapsed = self._tile(tiles, "Transcurrido", "—")
+        self.t_eta = self._tile(tiles, "Restante", "—")
+        hc.addLayout(tiles)
+        hl.addLayout(hc, 1)
+        self.eta = QLabel("")  # compatibilidad: el texto del tiempo restante se muestra en su tarjeta
+        self.eta.hide()
         self.stop_btn = btn("Detener", "Detener el escaneo; los archivos ya encontrados se conservan y se pueden "
-                            "recuperar", "stop", self.stop)
+                            "recuperar", "stop", self.stop, "Light")
+        self.stop_btn.setIcon(icon("stop", "#2B1219"))
         self.stop_btn.setEnabled(False)
-        prow.addWidget(self.stage)
-        prow.addWidget(self.bar, 1)
-        prow.addWidget(self.eta)
-        prow.addWidget(self.stop_btn)
-        lay.addLayout(prow)
+        hl.addWidget(self.stop_btn, 0, Qt.AlignVCenter)
+        lay.addWidget(hero)
+        self._clock = QTimer(self)
+        self._clock.timeout.connect(self._tick_clock)
         # filtros
         frow = QHBoxLayout()
         self.search = QLineEdit()
@@ -383,6 +412,13 @@ class ResultsPage(QWidget):
         self.src = src
         self.title.setText(label)
         self.t0 = time.time()
+        self.bar.setValue(0)
+        self.ring.set_progress(0.0)
+        self.ring.set_running(True, "analizando")
+        self.chip.setText("●  Escaneando")
+        self.t_eta.setText("calculando…")
+        self._clock.start(1000)
+        self._tick_clock()
 
         def job(w: Worker):
             return scan(src, opts, progress=lambda s, d, t: w.progress.emit(s, d, t), cancel=w.cancelled,
@@ -400,21 +436,50 @@ class ResultsPage(QWidget):
         if self.worker:
             self.worker.cancel()
             self.stage.setText("Deteniendo…")
+            self.chip.setText("■  Deteniendo")
 
     def on_progress(self, stage, d, t) -> None:
         self.stage.setText(stage)
         if t:
             frac = d / t
             self.bar.setValue(int(1000 * frac))
+            self.ring.set_progress(frac)
             el = time.time() - self.t0
             if frac > 0.01:
                 rem = el / frac - el
                 self.eta.setText(f"{int(rem // 60)} min {int(rem % 60)} s restantes")
+                self.t_eta.setText(_dur(rem))
+        else:
+            self.ring.set_progress(None)
+
+    def _tile(self, row: QHBoxLayout, caption: str, value: str) -> QLabel:
+        f = QFrame()
+        f.setObjectName("Tile")
+        v = QVBoxLayout(f)
+        v.setContentsMargins(12, 7, 12, 7)
+        v.setSpacing(0)
+        val = QLabel(value)
+        val.setObjectName("TileVal")
+        cap = QLabel(caption)
+        cap.setObjectName("TileCap")
+        v.addWidget(val)
+        v.addWidget(cap)
+        row.addWidget(f, 1)
+        return val
+
+    def _tick_clock(self) -> None:
+        self.t_elapsed.setText(_dur(time.time() - self.t0))
 
     def on_done(self, res) -> None:
         self.flush()
         self.stop_btn.setEnabled(False)
         self.bar.setValue(1000)
+        if res is not None:
+            self.ring.set_progress(1.0)
+        self.ring.set_running(False, "completado" if res is not None else "detenido")
+        self.chip.setText("✓  Terminado" if res is not None else "■  Detenido")
+        self._clock.stop()
+        self.t_eta.setText("—")
         self.eta.setText("")
         if res is not None:
             self.partitions = res.partitions
@@ -451,8 +516,10 @@ class ResultsPage(QWidget):
                 self._folder(e.path, False)
         self._update_types()
         files = [e for e in self.model.rows if not e.is_dir]
-        self.stats.setText(f"{len(files):,} archivos · {human(sum(e.size for e in files))} · "
-                           f"{sum(1 for e in files if e.deleted or e.origin != 'fs'):,} perdidos")
+        lost = sum(1 for e in files if e.deleted or e.origin != 'fs')
+        self.stats.setText(f"{len(files):,} archivos · {human(sum(e.size for e in files))} · {lost:,} perdidos")
+        self.t_found.setText(f"{len(files):,}")
+        self.t_lost.setText(f"{lost:,}")
 
     def _folder(self, path: str, deleted: bool) -> None:
         if not path or path in self.folder_items:
@@ -588,3 +655,12 @@ class ResultsPage(QWidget):
                 w.writerow([e.name, e.path, human(e.size), fmt_time(e.mtime), e.category, state_of(e), e.chance,
                             e.ident, e.size, e.note])
         self.main.status(f"Lista exportada a {p}")
+
+
+def _dur(sec: float) -> str:
+    sec = max(0, int(sec))
+    if sec >= 3600:
+        return f"{sec // 3600} h {sec % 3600 // 60:02d} min"
+    if sec >= 60:
+        return f"{sec // 60} min {sec % 60:02d} s"
+    return f"{sec} s"
